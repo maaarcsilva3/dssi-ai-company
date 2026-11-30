@@ -2,8 +2,8 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../api';
-import { ErrorBox, Modal } from '../components';
-import { formatAmountOnBlur, formatMoney } from '../format';
+import { AmountInput, ErrorBox, Modal } from '../components';
+import { formatMoney } from '../format';
 import { useAuth } from '../auth';
 
 interface LiquidationRow {
@@ -142,14 +142,9 @@ export default function LiquidationsPage() {
                 <span className="field-label">
                   Advance amount <span className="req">*</span>
                 </span>
-                <input
-                  inputMode="decimal"
+                <AmountInput
                   value={form.advance_amount}
-                  onChange={(e) => setForm({ ...form, advance_amount: e.target.value })}
-                  onBlur={(e) => {
-                    const next = formatAmountOnBlur(e.target.value);
-                    if (next !== form.advance_amount) setForm({ ...form, advance_amount: next });
-                  }}
+                  onChange={(advance_amount) => setForm((f) => ({ ...f, advance_amount }))}
                   required
                   placeholder="0.00"
                 />

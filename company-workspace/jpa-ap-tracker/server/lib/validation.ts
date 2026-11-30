@@ -283,6 +283,8 @@ export const payableListQuery = z.object({
   includeDrafts: boolQuery.optional().default('false'),
   /** When true, only drafts. */
   draftsOnly: boolQuery.optional().default('false'),
+  /** Payables only: one row per shared PDC batch, with every sibling in `shared_pdc_members`. */
+  groupSharedPdc: boolQuery.optional().default('false'),
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(500).optional().default(50),
   sort: z

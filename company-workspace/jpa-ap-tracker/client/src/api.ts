@@ -312,6 +312,10 @@ export interface Payable {
   pdc_groups?: PayablePdcGroup[];
   /** Payables detail only: locked sibling link for one shared check across separate payables. */
   shared_pdc_batch?: PayableSharedPdcBatch;
+  /** Payables only: set on every sibling created by "Separate payable per invoice → One PDC for all". */
+  shared_pdc_batch_id?: number | null;
+  /** Grouped list only: every sibling on this row's shared PDC batch (this row included), when there are 2+. */
+  shared_pdc_members?: Payable[];
 }
 
 export interface PayableList {

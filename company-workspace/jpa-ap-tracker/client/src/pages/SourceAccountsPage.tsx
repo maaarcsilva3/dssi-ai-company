@@ -10,9 +10,9 @@ import {
   type SourceTxnStatus,
 } from '../api';
 import { useAuth } from '../auth';
-import { ConfirmDialog, ErrorBox, Modal, type ConfirmRequest } from '../components';
+import { AmountInput, ConfirmDialog, ErrorBox, Modal, type ConfirmRequest } from '../components';
 import { useSourceAccounts, useSourceTransactions } from '../hooks';
-import { formatAmountOnBlur, formatDate, formatMoney } from '../format';
+import { formatDate, formatMoney } from '../format';
 
 export type SourceAccountsMode = 'accounts' | 'deposit' | 'withdrawal';
 
@@ -403,19 +403,10 @@ export default function SourceAccountsPage({ mode }: { mode: SourceAccountsMode 
                   <>
                     <label>
                       Initial deposit (optional)
-                      <input
-                        inputMode="decimal"
+                      <AmountInput
                         placeholder="0.00"
                         value={accountForm.initial_deposit}
-                        onChange={(e) =>
-                          setAccountForm((f) => ({ ...f, initial_deposit: e.target.value }))
-                        }
-                        onBlur={(e) => {
-                          const next = formatAmountOnBlur(e.target.value);
-                          if (next !== accountForm.initial_deposit) {
-                            setAccountForm((f) => ({ ...f, initial_deposit: next }));
-                          }
-                        }}
+                        onChange={(initial_deposit) => setAccountForm((f) => ({ ...f, initial_deposit }))}
                       />
                     </label>
                     <label>
@@ -515,17 +506,10 @@ export default function SourceAccountsPage({ mode }: { mode: SourceAccountsMode 
                 </label>
                 <label>
                   Amount *
-                  <input
+                  <AmountInput
                     required
-                    inputMode="decimal"
                     value={transferForm.amount}
-                    onChange={(e) => setTransferForm((f) => ({ ...f, amount: e.target.value }))}
-                    onBlur={(e) => {
-                      const next = formatAmountOnBlur(e.target.value);
-                      if (next !== transferForm.amount) {
-                        setTransferForm((f) => ({ ...f, amount: next }));
-                      }
-                    }}
+                    onChange={(amount) => setTransferForm((f) => ({ ...f, amount }))}
                   />
                 </label>
                 <label>
@@ -618,15 +602,10 @@ export default function SourceAccountsPage({ mode }: { mode: SourceAccountsMode 
                 </label>
                 <label>
                   Amount *
-                  <input
+                  <AmountInput
                     required
-                    inputMode="decimal"
                     value={txnForm.amount}
-                    onChange={(e) => setTxnForm((f) => ({ ...f, amount: e.target.value }))}
-                    onBlur={(e) => {
-                      const next = formatAmountOnBlur(e.target.value);
-                      if (next !== txnForm.amount) setTxnForm((f) => ({ ...f, amount: next }));
-                    }}
+                    onChange={(amount) => setTxnForm((f) => ({ ...f, amount }))}
                   />
                 </label>
                 <label>

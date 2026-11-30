@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ar2307FileUrl, errorMessage, qs } from '../api';
-import { ConfirmDialog, ErrorBox, Modal, type ConfirmRequest } from '../components';
-import { formatAmountOnBlur, formatAmountPlain, formatDateMdY, formatMoney } from '../format';
+import { AmountInput, ConfirmDialog, ErrorBox, Modal, type ConfirmRequest } from '../components';
+import { formatAmountPlain, formatDateMdY, formatMoney } from '../format';
 import { downloadArMonthlySummaryYearPivot, type YearPivotExport } from '../lib/arExport';
 import { useAuth } from '../auth';
 
@@ -585,14 +585,9 @@ export default function ReceivablesBillingPage({ mode }: { mode: ReceivablesMode
                     <span className="field-label">
                       Amount <span className="req">*</span>
                     </span>
-                    <input
-                      inputMode="decimal"
+                    <AmountInput
                       value={detailForm.amount}
-                      onChange={(e) => setDetailForm({ ...detailForm, amount: e.target.value })}
-                      onBlur={(e) => {
-                        const next = formatAmountOnBlur(e.target.value);
-                        if (next !== detailForm.amount) setDetailForm({ ...detailForm, amount: next });
-                      }}
+                      onChange={(amount) => setDetailForm((f) => ({ ...f, amount }))}
                       required
                       placeholder="0.00"
                     />
@@ -1009,15 +1004,10 @@ export default function ReceivablesBillingPage({ mode }: { mode: ReceivablesMode
                                     </option>
                                   ))}
                                 </select>
-                                <input
-                                  inputMode="decimal"
+                                <AmountInput
                                   placeholder="Amount"
                                   value={deduction.amount}
-                                  onChange={(e) => setDeduction({ ...deduction, amount: e.target.value })}
-                                  onBlur={(e) => {
-                                    const next = formatAmountOnBlur(e.target.value);
-                                    if (next !== deduction.amount) setDeduction({ ...deduction, amount: next });
-                                  }}
+                                  onChange={(amount) => setDeduction((d) => ({ ...d, amount }))}
                                   required
                                 />
                                 <button

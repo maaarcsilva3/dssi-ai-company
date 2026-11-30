@@ -8,11 +8,11 @@ import { ErrorBox, StatusSelect } from '../components';
 import { AttachmentPreview } from '../components/AttachmentPreview';
 import { InvoiceLinesPanel } from '../components/InvoiceLinesPanel';
 import { FuelDetailsRow, isFuelType } from '../components/FuelDetails';
-import { allowedPayableStatusIdsForRow, StatusChangeModal } from '../components/StatusChangeModal';
+import { sendStatusChange, StatusChangeModal, type StatusChangeFields } from '../components/StatusChangeModal';
 import { useAssignees, useLedgerStatuses, useSourceAccounts } from '../hooks';
 import { isReserveStatus, useLedger } from '../ledger';
 import { addDays, formatDate, formatMoney, WEEKDAYS } from '../format';
-import type { PdcStatusPayload } from '../lib/pdc';
+import { allowedPayableStatusIdsForRow, commonStatusIds } from '../lib/payableStatus';
 
 type Item = UpcomingRelease['items'][number];
 
@@ -105,25 +105,11 @@ export default function UpcomingReleasePage() {
   /** Bulk targets: intersection of each selected row's next workflow step (+ cancel). */
   const bulkAllowedIds = useMemo((): number[] | null => {
     if (ledger.kind !== 'payable' || selectedItems.length === 0) return null;
-    const [first, ...rest] = selectedItems;
-    let common = allowedPayableStatusIdsForRow(
-      statuses.data,
-      first!,
-      auth.user?.payable_status_ids,
-      auth.isAdmin,
+    return commonStatusIds(
+      selectedItems.map((item) =>
+        allowedPayableStatusIdsForRow(statuses.data, item, auth.user?.payable_status_ids, auth.isAdmin),
+      ),
     );
-    for (const item of rest) {
-      const next = new Set(
-        allowedPayableStatusIdsForRow(
-          statuses.data,
-          item,
-          auth.user?.payable_status_ids,
-          auth.isAdmin,
-        ),
-      );
-      common = common.filter((id) => next.has(id));
-    }
-    return common;
   }, [ledger.kind, selectedItems, statuses.data]);
 
   const update = (patch: Overrides) => {
@@ -195,31 +181,8 @@ export default function UpcomingReleasePage() {
   });
 
   const patchStatus = useMutation({
-    mutationFn: (payload: {
-      id: number;
-      statusId: number;
-      remarks?: string | null;
-      payment_reference?: string | null;
-      paid_at?: string | null;
-      check_date?: string | null;
-      source_account_id?: number | null;
-      assigned_to?: number | null;
-      custom_field_values?: Record<string, string>;
-      pdc?: PdcStatusPayload;
-    }) =>
-      api.patch(`${ledger.apiBase}/${payload.id}/status`, {
-        status_id: payload.statusId,
-        remarks: payload.remarks,
-        payment_reference: payload.payment_reference,
-        paid_at: payload.paid_at,
-        check_date: payload.check_date,
-        ...(payload.source_account_id !== undefined ? { source_account_id: payload.source_account_id } : {}),
-        ...(payload.assigned_to !== undefined ? { assigned_to: payload.assigned_to } : {}),
-        ...(payload.custom_field_values && Object.keys(payload.custom_field_values).length
-          ? { custom_field_values: payload.custom_field_values }
-          : {}),
-        ...payload.pdc,
-      }),
+    mutationFn: (payload: { id: number; statusId: number; fields: StatusChangeFields }) =>
+      sendStatusChange(ledger.apiBase, payload.id, payload.statusId, payload.fields),
     onSuccess: (_res, vars) => {
       setMessage(`#${vars.id} set to status updated.`);
       setStatusChange(null);
@@ -789,33 +752,12 @@ export default function UpcomingReleasePage() {
             setStatusChange(null);
             setError(null);
           }}
-          onConfirm={({
-            remarks,
-            payment_reference,
-            paid_at,
-            check_date,
-            source_account_id,
-            assigned_to,
-            custom_field_values,
-            pdc,
-          }) => {
+          onConfirm={(fields) => {
             setError(null);
-            if (payment_reference) {
-              setRefs((r) => ({ ...r, [statusChange.payable.id]: payment_reference }));
-            }
-            if (paid_at) setPaidAt(paid_at);
-            patchStatus.mutate({
-              id: statusChange.payable.id,
-              statusId: statusChange.next.id,
-              remarks: remarks || null,
-              payment_reference,
-              paid_at,
-              check_date,
-              source_account_id,
-              assigned_to,
-              custom_field_values,
-              pdc,
-            });
+            const reference = fields.payment_reference;
+            if (reference) setRefs((r) => ({ ...r, [statusChange.payable.id]: reference }));
+            if (fields.paid_at) setPaidAt(fields.paid_at);
+            patchStatus.mutate({ id: statusChange.payable.id, statusId: statusChange.next.id, fields });
           }}
         />
       )}

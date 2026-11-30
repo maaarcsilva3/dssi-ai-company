@@ -15,14 +15,17 @@ import { useLedgerStatuses, useParties, usePaymentMethods, usePaymentTypes, useS
 import { useLedger } from '../ledger';
 import { ConfirmDialog, ErrorBox, Modal, StatusSelect, type ConfirmRequest } from '../components';
 import { AttachmentPreview } from '../components/AttachmentPreview';
+import { BulkStatusChangeModal } from '../components/BulkStatusChangeModal';
 import { InvoiceLinesPanel } from '../components/InvoiceLinesPanel';
 import { FuelDetailsRow, isFuelType } from '../components/FuelDetails';
-import { allowedPayableStatusIdsForRow, StatusChangeModal } from '../components/StatusChangeModal';
+import { sendStatusChange, StatusChangeModal, type StatusChangeFields } from '../components/StatusChangeModal';
 import { canViewStatusHistory, StatusHistoryPanel } from '../components/StatusHistoryPanel';
 import { formatDate, formatMoney } from '../format';
-import type { PdcStatusPayload } from '../lib/pdc';
+import { allowedPayableStatusIdsForRow, commonStatusIds } from '../lib/payableStatus';
+import { hasMixedStatus, rowMembers, rowStatusTargets, sumMoney } from '../lib/sharedPdcRows';
 
 const PAGE_SIZE = 50;
+const NO_IDS: ReadonlySet<number> = new Set();
 
 /** Status filter values: 'all', 'cat:<category>' or 'id:<statusId>'. */
 function statusFilterQuery(value: string): { category?: string; statusId?: string } {
@@ -50,6 +53,23 @@ export default function PayablesPage() {
   const qc = useQueryClient();
   const [preview, setPreview] = useState<Payable | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** Bulk selection belongs to one list view (filters, sort, page); another view starts with nothing selected. */
+  const view = sp.toString();
+  const [selection, setSelection] = useState<{ view: string; ids: ReadonlySet<number> }>({ view, ids: NO_IDS });
+  const selectedIds = selection.view === view ? selection.ids : NO_IDS;
+  const setSelected = (ids: number[], on: boolean) =>
+    setSelection((s) => {
+      const next = new Set(s.view === view ? s.ids : NO_IDS);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return { view, ids: next };
+    });
+  const [bulkStatus, setBulkStatus] = useState<PayableStatus | null>(null);
+  /** Status change on a shared PDC batch row: applies to every sibling still in `members`. */
+  const [batchChange, setBatchChange] = useState<{ members: Payable[]; next: PayableStatus } | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [fuelOpenId, setFuelOpenId] = useState<number | null>(null);
 
@@ -119,7 +139,14 @@ export default function PayablesPage() {
     queryKey: ['ledger', ledger.kind, 'list', filters],
     queryFn: () => {
       const { status, ...rest } = filters;
-      return api.get<PayableList>(`${ledger.apiBase}${qs({ ...rest, ...statusFilterQuery(status), pageSize: PAGE_SIZE })}`);
+      return api.get<PayableList>(
+        `${ledger.apiBase}${qs({
+          ...rest,
+          ...statusFilterQuery(status),
+          pageSize: PAGE_SIZE,
+          groupSharedPdc: ledger.kind === 'payable',
+        })}`,
+      );
     },
     placeholderData: keepPreviousData,
   });
@@ -138,49 +165,19 @@ export default function PayablesPage() {
     onError: (e) => setActionError(errorMessage(e)),
   });
 
+  const invalidateAfterStatusChange = () => {
+    invalidate();
+    qc.invalidateQueries({ queryKey: ['payable-status-history'] });
+    qc.invalidateQueries({ queryKey: ['source-accounts'] });
+    qc.invalidateQueries({ queryKey: ['source-transactions'] });
+  };
+
   const changeStatus = useMutation({
-    mutationFn: ({
-      id,
-      statusId,
-      reference,
-      remarks,
-      paid_at,
-      check_date,
-      source_account_id,
-      assigned_to,
-      custom_field_values,
-      pdc,
-    }: {
-      id: number;
-      statusId: number;
-      reference?: string | null;
-      remarks?: string | null;
-      paid_at?: string | null;
-      check_date?: string | null;
-      source_account_id?: number | null;
-      assigned_to?: number | null;
-      custom_field_values?: Record<string, string>;
-      pdc?: PdcStatusPayload;
-    }) =>
-      api.patch(`${ledger.apiBase}/${id}/status`, {
-        status_id: statusId,
-        payment_reference: reference,
-        remarks,
-        paid_at,
-        check_date,
-        ...(source_account_id !== undefined ? { source_account_id } : {}),
-        ...(assigned_to !== undefined ? { assigned_to } : {}),
-        ...(custom_field_values && Object.keys(custom_field_values).length
-          ? { custom_field_values }
-          : {}),
-        ...pdc,
-      }),
+    mutationFn: ({ id, statusId, fields }: { id: number; statusId: number; fields: StatusChangeFields }) =>
+      sendStatusChange(ledger.apiBase, id, statusId, fields),
     onSuccess: () => {
       setStatusChange(null);
-      invalidate();
-      qc.invalidateQueries({ queryKey: ['payable-status-history'] });
-      qc.invalidateQueries({ queryKey: ['source-accounts'] });
-      qc.invalidateQueries({ queryKey: ['source-transactions'] });
+      invalidateAfterStatusChange();
     },
     onError: (e) => setActionError(errorMessage(e)),
   });
@@ -189,6 +186,13 @@ export default function PayablesPage() {
     setActionError(null);
     if (next.id === p.status_id) return;
     setStatusChange({ payable: p, next });
+  };
+
+  const onBatchStatusChange = (members: Payable[], next: PayableStatus) => {
+    setActionError(null);
+    setNotice(null);
+    if (next.id === members[0]!.status_id) return;
+    setBatchChange({ members, next });
   };
 
   const onDelete = (p: Payable) => {
@@ -201,6 +205,19 @@ export default function PayablesPage() {
   };
 
   const data = list.data;
+  /** Statuses this user may move `p` to from the list; empty when the row's status is not theirs to change. */
+  const statusTargetsFor = (p: Payable): number[] =>
+    ledger.kind === 'payable' && auth.can(ledger.perms.status) && (auth.isAdmin || p.assigned_to === auth.user?.id)
+      ? allowedPayableStatusIdsForRow(statuses.data, p, auth.user?.payable_status_ids, auth.isAdmin)
+      : [];
+  /** A row moves as one unit: a shared PDC batch row needs a status every sibling allows. */
+  const rowTargetsFor = (row: Payable) => rowStatusTargets(rowMembers(row), statusTargetsFor);
+  const showSelect = ledger.kind === 'payable' && auth.can(ledger.perms.status);
+  const selectableRows = (data?.items ?? []).filter((row) => rowTargetsFor(row).length > 0);
+  const isRowSelected = (row: Payable) => rowMembers(row).every((m) => selectedIds.has(m.id));
+  const selectedPayables = selectableRows.filter(isRowSelected).flatMap(rowMembers);
+  const selectedTotal = sumMoney(selectedPayables, 'amount');
+  const bulkAllowedIds = commonStatusIds(selectedPayables.map(statusTargetsFor));
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
   const sortMark = (col: string) => (filters.sort === col ? (filters.dir === 'asc' ? ' ▲' : ' ▼') : '');
   const customFieldColumns =
@@ -213,7 +230,65 @@ export default function PayablesPage() {
             : [],
         )
       : [];
-  const baseColSpan = (auth.isAdmin ? 12 : 11) + customFieldColumns.length;
+  const baseColSpan = (auth.isAdmin ? 12 : 11) + customFieldColumns.length + (showSelect ? 1 : 0);
+
+  /** Status dropdown for payables that share one status, or plain text when this user cannot move all of them. */
+  const statusControl = (members: Payable[], targets: number[], onChange: (next: PayableStatus) => void) => {
+    const p = members[0]!;
+    if (!auth.can(ledger.perms.status)) return <span style={{ color: p.status_color }}>{p.status_name}</span>;
+    if (targets.length > 0) {
+      return (
+        <StatusSelect
+          statuses={statuses.data}
+          value={p.status_id}
+          allowedIds={targets}
+          disabled={changeStatus.isPending}
+          onChange={onChange}
+        />
+      );
+    }
+    const canChange = members.every((m) => auth.isAdmin || m.assigned_to === auth.user?.id);
+    return (
+      <span style={{ color: p.status_color }} title={canChange ? 'You are not allowed to set this status' : undefined}>
+        {p.status_name}
+      </span>
+    );
+  };
+
+  const filesCell = (p: Payable) =>
+    p.attachment_count > 0 ? (
+      <button type="button" className="btn ghost small" onClick={() => setPreview(p)}>
+        View {p.attachment_count} file{p.attachment_count === 1 ? '' : 's'}
+      </button>
+    ) : (
+      <span className="muted">-</span>
+    );
+
+  const actionsCell = (p: Payable) => (
+    <>
+      {canEditLedgerDoc(auth.isAdmin, auth.user?.id, p) && auth.can(ledger.perms.edit) ? (
+        <Link className="btn small" to={`${ledger.listPath}/${p.id}`}>
+          Edit
+        </Link>
+      ) : (
+        auth.can(ledger.perms.view) && (
+          <Link className="btn small" to={`${ledger.listPath}/${p.id}`}>
+            View
+          </Link>
+        )
+      )}
+      {canViewStatusHistory(auth, ledger.kind) && (
+        <button type="button" className="btn small" onClick={() => setHistoryPayable(p)}>
+          History
+        </button>
+      )}
+      {canEditLedgerDoc(auth.isAdmin, auth.user?.id, p) && auth.can(ledger.perms.delete) && (
+        <button className="btn small danger" onClick={() => onDelete(p)}>
+          Delete
+        </button>
+      )}
+    </>
+  );
 
   return (
     <section>
@@ -345,6 +420,7 @@ export default function PayablesPage() {
       </div>
 
       <ErrorBox error={list.error ? errorMessage(list.error) : actionError} />
+      {notice && <div className="alert success">{notice}</div>}
 
       <div className="summary">
         <span>
@@ -359,6 +435,22 @@ export default function PayablesPage() {
         <table>
           <thead>
             <tr>
+              {showSelect && (
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select all ${ledger.docs} on this page`}
+                    disabled={selectableRows.length === 0}
+                    checked={selectableRows.length > 0 && selectableRows.every(isRowSelected)}
+                    onChange={(e) =>
+                      setSelected(
+                        selectableRows.flatMap(rowMembers).map((p) => p.id),
+                        e.target.checked,
+                      )
+                    }
+                  />
+                </th>
+              )}
               <th className="sortable" onClick={() => toggleSort('client')}>
                 {ledger.party}{sortMark('client')}
               </th>
@@ -400,30 +492,55 @@ export default function PayablesPage() {
               </tr>
             )}
             {data?.items.map((p) => {
-              const open = p.status_category === 'open';
-              const overdue = open && today && p.due_date < today;
-              const multi = (p.invoice_count ?? 0) > 1;
+              const members = rowMembers(p);
+              const batch = members.length > 1;
+              const mixed = hasMixedStatus(members);
+              const invoiceCount = batch ? members.length : p.invoice_count ?? 0;
+              const multi = invoiceCount > 1;
+              const dueDate = batch ? members.map((m) => m.due_date).sort()[0]! : p.due_date;
+              const overdue = p.status_category === 'open' && today && dueDate < today;
+              const amount = batch ? sumMoney(members, 'amount') : Number(p.amount);
+              const gross = batch ? sumMoney(members, 'gross_amount') : Number(p.gross_amount);
+              const taxed = members.some((m) => m.apply_vat || m.apply_ewt);
+              const attachmentCount = members.reduce((sum, m) => sum + m.attachment_count, 0);
               const expanded = expandedId === p.id;
               const fuelOpen = fuelOpenId === p.id;
               const colSpan = baseColSpan;
-              const rowAllowedIds =
-                ledger.kind === 'payable'
-                  ? allowedPayableStatusIdsForRow(
-                      statuses.data,
-                      p,
-                      auth.user?.payable_status_ids,
-                      auth.isAdmin,
-                    )
-                  : null;
-              const canChangeStatus = auth.isAdmin || p.assigned_to === auth.user?.id;
-              const hasStatusTargets = (rowAllowedIds?.length ?? 0) > 0;
+              const statusTargets = rowTargetsFor(p);
               const toggleExpand = () => {
                 if (!multi) return;
                 setExpandedId((id) => (id === p.id ? null : p.id));
               };
               return (
                 <Fragment key={p.id}>
-                  <tr className={`${overdue ? 'overdue' : ''} ${multi ? 'expandable' : ''} ${expanded ? 'expanded' : ''}`}>
+                  <tr
+                    className={`${overdue ? 'overdue' : ''} ${multi ? 'expandable' : ''} ${expanded ? 'expanded' : ''}`}
+                    onClick={(e) => {
+                      if (!(e.target as HTMLElement).closest('a, button, input, select, textarea, label')) toggleExpand();
+                    }}
+                  >
+                    {showSelect && (
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={
+                            batch
+                              ? `Select shared PDC batch of ${members.length} ${ledger.docs}`
+                              : `Select ${ledger.doc} #${p.id}`
+                          }
+                          disabled={statusTargets.length === 0}
+                          title={
+                            mixed
+                              ? 'These payables have different statuses. Align them first.'
+                              : statusTargets.length === 0
+                                ? 'You cannot change this status'
+                                : undefined
+                          }
+                          checked={isRowSelected(p) && statusTargets.length > 0}
+                          onChange={(e) => setSelected(members.map((m) => m.id), e.target.checked)}
+                        />
+                      </td>
+                    )}
                     <td>
                       <Link to={`${ledger.listPath}/${p.id}`}>{p.client_name}</Link>
                       {p.is_draft && <div><span className="badge-draft">Draft</span></div>}
@@ -436,8 +553,12 @@ export default function PayablesPage() {
                             ▶
                           </span>
                           <span>
-                            {p.invoice_count} invoices
-                            {p.invoice_no && <span className="muted"> · {p.invoice_no}</span>}
+                            {invoiceCount} invoices
+                            {batch ? (
+                              <span className="muted"> · {members.map((m) => m.invoice_no ?? `#${m.id}`).join(', ')}</span>
+                            ) : (
+                              p.invoice_no && <span className="muted"> · {p.invoice_no}</span>
+                            )}
                           </span>
                         </button>
                       ) : (
@@ -446,43 +567,31 @@ export default function PayablesPage() {
                           {p.invoice_date && <div className="muted small">{formatDate(p.invoice_date)}</div>}
                         </>
                       )}
+                      {batch && <div className="muted small">One PDC for all</div>}
                     </td>
                     <td>
-                      {formatDate(p.due_date)}
+                      {formatDate(dueDate)}
                       {overdue && <div className="tag-overdue">overdue</div>}
                     </td>
                     <td className="num">
-                      {formatMoney(p.amount)}
-                      {p.apply_vat || p.apply_ewt || Number(p.gross_amount) !== Number(p.amount) ? (
-                        <div className="muted small">gross {formatMoney(p.gross_amount)}</div>
-                      ) : null}
+                      {formatMoney(amount)}
+                      {taxed || gross !== amount ? <div className="muted small">gross {formatMoney(gross)}</div> : null}
                     </td>
                     <td>
-                      {auth.can(ledger.perms.status) ? (
-                        canChangeStatus && hasStatusTargets ? (
-                          <StatusSelect
-                            statuses={statuses.data}
-                            value={p.status_id}
-                            allowedIds={rowAllowedIds}
-                            disabled={changeStatus.isPending}
-                            onChange={(next) => onStatusChange(p, next)}
-                          />
-                        ) : (
-                          <span
-                            style={{ color: p.status_color }}
-                            title={
-                              canChangeStatus && !hasStatusTargets
-                                ? 'You are not allowed to set this status'
-                                : undefined
-                            }
-                          >
-                            {p.status_name}
-                          </span>
-                        )
+                      {mixed ? (
+                        <>
+                          <span className="tag-overdue">Mixed statuses</span>
+                          <div className="muted small">
+                            {[...new Set(members.map((m) => m.status_name))].join(', ')}. Align each invoice below.
+                          </div>
+                        </>
                       ) : (
-                        <span style={{ color: p.status_color }}>{p.status_name}</span>
+                        statusControl(members, statusTargets, (next) =>
+                          batch ? onBatchStatusChange(members, next) : onStatusChange(p, next),
+                        )
                       )}
-                      {p.status_category === 'paid' && p.paid_at && (
+                      {multi && !mixed && <div className="muted small">For all {invoiceCount} invoices</div>}
+                      {!mixed && p.status_category === 'paid' && p.paid_at && (
                         <div className="muted small">{formatDate(p.paid_at)}</div>
                       )}
                     </td>
@@ -530,40 +639,68 @@ export default function PayablesPage() {
                       )}
                     </td>
                     <td>
-                      {p.attachment_count > 0 ? (
-                        <button type="button" className="btn ghost small" onClick={() => setPreview(p)}>
-                          View {p.attachment_count} file{p.attachment_count === 1 ? '' : 's'}
-                        </button>
+                      {batch ? (
+                        attachmentCount > 0 ? (
+                          <span className="muted small">
+                            {attachmentCount} file{attachmentCount === 1 ? '' : 's'}
+                          </span>
+                        ) : (
+                          <span className="muted">-</span>
+                        )
                       ) : (
-                        <span className="muted">-</span>
+                        filesCell(p)
                       )}
                     </td>
                     <td className="actions">
-                      {canEditLedgerDoc(auth.isAdmin, auth.user?.id, p) && auth.can(ledger.perms.edit) ? (
-                        <Link className="btn small" to={`${ledger.listPath}/${p.id}`}>
-                          Edit
-                        </Link>
-                      ) : (
-                        auth.can(ledger.perms.view) && (
-                          <Link className="btn small" to={`${ledger.listPath}/${p.id}`}>
-                            View
-                          </Link>
-                        )
-                      )}
-                      {canViewStatusHistory(auth, ledger.kind) && (
-                        <button type="button" className="btn small" onClick={() => setHistoryPayable(p)}>
-                          History
-                        </button>
-                      )}
-                      {canEditLedgerDoc(auth.isAdmin, auth.user?.id, p) && auth.can(ledger.perms.delete) && (
-                        <button className="btn small danger" onClick={() => onDelete(p)}>
-                          Delete
-                        </button>
-                      )}
+                      {batch ? <span className="muted small">Per invoice</span> : actionsCell(p)}
                     </td>
                   </tr>
                   {ledger.fuel && fuelOpen && <FuelDetailsRow payable={p} colSpan={colSpan} />}
-                  {expanded && <InvoiceLinesPanel payableId={p.id} colSpan={colSpan} />}
+                  {expanded && batch && (
+                    <tr className="invoice-accordion-row">
+                      <td colSpan={colSpan}>
+                        <table className="invoice-lines-table shared-batch-table">
+                          <thead>
+                            <tr>
+                              <th>Payable</th>
+                              <th>Invoice no.</th>
+                              <th>Invoice date</th>
+                              <th>Due date</th>
+                              <th className="num">Amount</th>
+                              <th>Status</th>
+                              <th>Reference</th>
+                              <th>Files</th>
+                              <th></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {members.map((m) => (
+                              <tr key={m.id}>
+                                <td>
+                                  <Link to={`${ledger.listPath}/${m.id}`}>#{m.id}</Link>
+                                </td>
+                                <td>{m.invoice_no ?? <span className="muted">-</span>}</td>
+                                <td>{m.invoice_date ? formatDate(m.invoice_date) : <span className="muted">-</span>}</td>
+                                <td>{formatDate(m.due_date)}</td>
+                                <td className="num">{formatMoney(m.amount)}</td>
+                                <td>
+                                  {mixed ? (
+                                    statusControl([m], statusTargetsFor(m), (next) => onStatusChange(m, next))
+                                  ) : (
+                                    <span style={{ color: m.status_color }}>{m.status_name}</span>
+                                  )}
+                                </td>
+                                <td>{m.payment_reference ?? <span className="muted">-</span>}</td>
+                                <td>{filesCell(m)}</td>
+                                <td className="actions">{actionsCell(m)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                  {expanded && !batch && <InvoiceLinesPanel payableId={p.id} colSpan={colSpan} />}
                 </Fragment>
               );
             })}
@@ -589,6 +726,70 @@ export default function PayablesPage() {
         </div>
       )}
 
+      {selectedPayables.length > 0 && (
+        <div className="release-bar">
+          <span className="release-bar-summary">
+            <strong>{selectedPayables.length}</strong> selected · <strong>{formatMoney(selectedTotal)}</strong>
+          </span>
+          <div className="release-bar-controls">
+            <label className="row">
+              Set status to
+              <StatusSelect
+                statuses={statuses.data}
+                value=""
+                allowedIds={bulkAllowedIds}
+                disabled={bulkAllowedIds.length === 0}
+                placeholder={bulkAllowedIds.length ? 'Choose status...' : 'No status fits every selected row'}
+                onChange={(next) => {
+                  setActionError(null);
+                  setNotice(null);
+                  setBulkStatus(next);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => setSelected(selectedPayables.map((p) => p.id), false)}
+            >
+              Clear selection
+            </button>
+          </div>
+        </div>
+      )}
+
+      {bulkStatus && selectedPayables.length > 0 && (
+        <BulkStatusChangeModal
+          payables={selectedPayables}
+          nextStatus={bulkStatus}
+          onApplied={(updatedIds) => {
+            setSelected(updatedIds, false);
+            if (updatedIds.length === 0) return;
+            invalidateAfterStatusChange();
+            setNotice(`${updatedIds.length} ${ledger.docs} set to ${bulkStatus.name}.`);
+            if (updatedIds.length === selectedPayables.length) setBulkStatus(null);
+          }}
+          onClose={() => setBulkStatus(null)}
+        />
+      )}
+
+      {batchChange && (
+        <BulkStatusChangeModal
+          payables={batchChange.members}
+          nextStatus={batchChange.next}
+          onApplied={(updatedIds) => {
+            if (updatedIds.length === 0) return;
+            invalidateAfterStatusChange();
+            const left = batchChange.members.filter((m) => !updatedIds.includes(m.id));
+            setNotice(
+              `${updatedIds.length} of ${updatedIds.length + left.length} ${ledger.docs} in the shared PDC batch set to ${batchChange.next.name}.`,
+            );
+            setBatchChange(left.length > 0 ? { ...batchChange, members: left } : null);
+          }}
+          onClose={() => setBatchChange(null)}
+        />
+      )}
+
       <ConfirmDialog
         request={confirm}
         pending={remove.isPending}
@@ -607,29 +808,9 @@ export default function PayablesPage() {
             setStatusChange(null);
             setActionError(null);
           }}
-          onConfirm={({
-            remarks,
-            payment_reference,
-            paid_at,
-            check_date,
-            source_account_id,
-            assigned_to,
-            custom_field_values,
-            pdc,
-          }) => {
+          onConfirm={(fields) => {
             setActionError(null);
-            changeStatus.mutate({
-              id: statusChange.payable.id,
-              statusId: statusChange.next.id,
-              remarks,
-              reference: payment_reference,
-              paid_at,
-              check_date,
-              source_account_id,
-              assigned_to,
-              custom_field_values,
-              pdc,
-            });
+            changeStatus.mutate({ id: statusChange.payable.id, statusId: statusChange.next.id, fields });
           }}
         />
       )}

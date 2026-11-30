@@ -1,4 +1,5 @@
-import { formatAmountOnBlur, formatMoney } from '../format';
+import { AmountInput } from '../components';
+import { formatMoney } from '../format';
 import { isPdcBalanced, newPdcLine, sumPdcAmounts, type PdcLineDraft } from '../lib/pdc';
 
 /** Post-dated checks for one invoice; the footer compares their total with that invoice's net. */
@@ -51,16 +52,11 @@ export function PdcSchedulePanel({
             </label>
             <label className="field">
               <span className="field-label">Amount (PHP)</span>
-              <input
-                inputMode="decimal"
+              <AmountInput
                 value={line.amount}
                 disabled={readOnly}
                 aria-describedby={describedById}
-                onChange={(e) => setLine(line.key, { amount: e.target.value })}
-                onBlur={(e) => {
-                  const next = formatAmountOnBlur(e.target.value);
-                  if (next !== line.amount) setLine(line.key, { amount: next });
-                }}
+                onChange={(amount) => setLine(line.key, { amount })}
               />
             </label>
             {!readOnly && (

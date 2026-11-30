@@ -61,7 +61,7 @@ import {
 } from '../lib/payableSharedPdcBatch';
 
 
-export function documentSelect(spec: LedgerSpec) {
+export function documentSelect(spec: LedgerSpec, extraColumns = '') {
   const statusFieldValues =
     spec.kind === 'payable'
       ? `,
@@ -89,7 +89,7 @@ export function documentSelect(spec: LedgerSpec) {
            WHERE a.${spec.parentFk} = p.id AND a.mime LIKE 'image/%'
            ORDER BY a.id LIMIT 1) AS thumbnail_id,
          (SELECT count(*)::int FROM ${spec.invoices} pi WHERE pi.${spec.parentFk} = p.id) AS invoice_count
-         ${statusFieldValues}
+         ${statusFieldValues}${extraColumns}
     FROM ${spec.document} p
     JOIN ${spec.party} c          ON c.id = p.client_id
     JOIN payment_types t    ON t.id = p.payment_type_id
@@ -847,12 +847,30 @@ router.get('/', requirePermission(`${spec.document}_view`), async (req, res) => 
   }
 
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const order = `${SORT_COLUMNS[q.sort]} ${q.dir.toUpperCase()} NULLS LAST, p.id ${q.dir.toUpperCase()}`;
+  const dir = q.dir.toUpperCase();
+  const limit = `LIMIT ${q.pageSize} OFFSET ${(q.page - 1) * q.pageSize}`;
+
+  // Grouped: siblings on one shared PDC batch collapse into the lowest-id sibling that matches the filters.
+  // The group sorts by its first sibling in the requested order (by batch total for amount), so pages never split it.
+  const grouped = spec.kind === 'payable' && q.groupSharedPdc;
+  const groupKey = 'COALESCE(p.shared_pdc_batch_id, -p.id)';
+  const groupSort =
+    q.sort === 'amount' ? 'sum(p.amount) OVER w' : `${q.dir === 'asc' ? 'min' : 'max'}(${SORT_COLUMNS[q.sort]}) OVER w`;
+  const itemsSql = grouped
+    ? `SELECT * FROM (
+         ${documentSelect(spec, `, ${groupSort} AS group_sort, row_number() OVER (w ORDER BY p.id) AS group_rank`)}
+         ${whereSql}
+         WINDOW w AS (PARTITION BY ${groupKey})
+       ) g
+       WHERE g.group_rank = 1
+       ORDER BY g.group_sort ${dir} NULLS LAST, g.id ${dir} ${limit}`
+    : `${PAYABLE_SELECT} ${whereSql} ORDER BY ${SORT_COLUMNS[q.sort]} ${dir} NULLS LAST, p.id ${dir} ${limit}`;
 
   const [items, summary] = await Promise.all([
-    pool.query(`${PAYABLE_SELECT} ${whereSql} ORDER BY ${order} LIMIT ${q.pageSize} OFFSET ${(q.page - 1) * q.pageSize}`, params),
+    pool.query(itemsSql, params),
     pool.query(
-      `SELECT count(*)::int AS total, COALESCE(sum(p.amount), 0)::text AS total_amount
+      `SELECT count(${grouped ? `DISTINCT ${groupKey}` : '*'})::int AS total,
+              COALESCE(sum(p.amount), 0)::text AS total_amount
          FROM ${spec.document} p
          JOIN ${spec.party} c ON c.id = p.client_id
          JOIN ${spec.statuses} s ON s.id = p.status_id
@@ -861,8 +879,32 @@ router.get('/', requirePermission(`${spec.document}_view`), async (req, res) => 
     ),
   ]);
 
+  let rows = items.rows;
+  if (grouped) {
+    const batchIds = [...new Set(rows.map((r) => r.shared_pdc_batch_id).filter((id) => id != null))];
+    const membersByBatch = new Map<number, unknown[]>();
+    if (batchIds.length > 0) {
+      // Every sibling the user may see, regardless of the list filters, so diverged statuses still show.
+      const admin = isAdmin(req.user!);
+      const members = await pool.query(
+        `${PAYABLE_SELECT}
+          WHERE p.shared_pdc_batch_id = ANY($1::int[])
+          ${admin ? '' : 'AND (p.assigned_to = $2 OR p.created_by = $2)'}
+          ORDER BY p.id`,
+        admin ? [batchIds] : [batchIds, req.user!.id],
+      );
+      for (const m of members.rows) {
+        membersByBatch.set(m.shared_pdc_batch_id, [...(membersByBatch.get(m.shared_pdc_batch_id) ?? []), m]);
+      }
+    }
+    rows = rows.map(({ group_sort: _sort, group_rank: _rank, ...row }) => {
+      const members = membersByBatch.get(row.shared_pdc_batch_id) ?? [];
+      return members.length > 1 ? { ...row, shared_pdc_members: members } : row;
+    });
+  }
+
   res.json({
-    items: items.rows,
+    items: rows,
     total: summary.rows[0].total,
     totalAmount: summary.rows[0].total_amount,
     page: q.page,

@@ -20,13 +20,13 @@ import {
   useSourceAccounts,
   useLedgerStatuses,
 } from '../hooks';
-import { ConfirmDialog, ErrorBox, StatusSelect, type ConfirmRequest } from '../components';
-import { allowedPayableStatusIdsForRow } from '../components/StatusChangeModal';
+import { AmountInput, ConfirmDialog, ErrorBox, StatusSelect, type ConfirmRequest } from '../components';
+import { allowedPayableStatusIdsForRow } from '../lib/payableStatus';
 import { StatusHistoryPanel } from '../components/StatusHistoryPanel';
 import { WorkflowStepper } from '../components/WorkflowStepper';
 import { PdcSchedulePanel } from '../components/PdcSchedulePanel';
 import { SharedPdcModal, SharedPdcSummary } from '../components/SharedPdcModal';
-import { addDays, formatAmountOnBlur, formatAmountPlain, formatMoney } from '../format';
+import { addDays, formatAmountPlain, formatMoney, parseAmount } from '../format';
 import {
   endLoneSharedPdcs,
   invoicePdcForSeparateBatchCreate,
@@ -45,7 +45,7 @@ import {
   type SharedPdcDrafts,
 } from '../lib/pdc';
 import { isReserveStatus, useLedger } from '../ledger';
-import { computeTaxAmounts, DEFAULT_VAT_RATE, EWT_RATES, moneyString, parseGross, roundMoney } from '../tax';
+import { computeTaxAmounts, DEFAULT_VAT_RATE, EWT_RATES, moneyString, roundMoney, splitGross } from '../tax';
 import { isFuelType } from '../components/FuelDetails';
 
 const MAX_MB = 10;
@@ -64,14 +64,6 @@ interface InvoiceDraft {
   pdc_lines: PdcLineDraft[];
   /** Key into the form's shared PDCs when one check pays this invoice with others. */
   pdc_group: string | null;
-}
-
-function splitAmounts(total: number, n: number): string[] {
-  const cents = Math.round(total * 100);
-  const base = Math.floor(cents / n);
-  const parts = Array.from({ length: n }, () => base);
-  parts[n - 1]! += cents - base * n;
-  return parts.map((c) => (c / 100).toFixed(2));
 }
 
 interface FormState {
@@ -202,7 +194,7 @@ function lineTotals(
   let ewt = 0;
   let net = 0;
   const rows = invoices.map((inv) => {
-    const g = parseGross(inv.gross_amount);
+    const g = parseAmount(inv.gross_amount);
     if (!Number.isFinite(g) || g <= 0) {
       return { ...inv, vatAmount: 0, ewtAmount: 0, netOfVat: 0, netAmount: 0, valid: false };
     }
@@ -254,7 +246,7 @@ export default function PayableFormPage() {
   const [sharedPdcs, setSharedPdcs] = useState<SharedPdcDrafts>({});
   /** Shared PDC open in the modal, and the invoice row it was opened from. */
   const [sharedPdcEditor, setSharedPdcEditor] = useState<{ group: string; originKey: string } | null>(null);
-  /** Create only: total amount before optional equal split into N payables. */
+  /** Create + separate payables only: the total split equally across them. One payment keeps amounts on its invoices. */
   const [headerAmount, setHeaderAmount] = useState('');
   const [splitSeparate, setSplitSeparate] = useState(false);
   const [splitCount, setSplitCount] = useState(2);
@@ -280,9 +272,6 @@ export default function PayableFormPage() {
         setBatchSharedPdc({ pdc_no: batch.pdc_no ?? '', pdc_date: batch.pdc_date ?? '' });
         setSeparatePdcMode('one-for-all');
       }
-      const hdr = loaded.invoices[0]?.gross_amount ?? existing.data.gross_amount ?? '';
-      setHeaderAmount(hdr ? formatAmountPlain(hdr) : '');
-      setSplitSeparate(false);
       setInitialStatusId(loaded.form.status_id);
     }
   }, [existing.data]);
@@ -296,11 +285,7 @@ export default function PayableFormPage() {
 
   const rebuildSplitInvoices = (totalStr: string, n: number, termId: string) => {
     const count = Math.max(2, Math.min(100, Math.floor(n) || 2));
-    const total = Number(totalStr);
-    const amounts =
-      Number.isFinite(total) && total > 0
-        ? splitAmounts(total, count)
-        : Array.from({ length: count }, () => '');
+    const amounts = splitGross(totalStr, count);
     setInvoices((prev) =>
       Array.from({ length: count }, (_, i) => {
         const existing = prev[i];
@@ -308,6 +293,7 @@ export default function PayableFormPage() {
           ...(existing ?? newInvoice({ payment_term_id: termId })),
           payment_term_id: existing?.payment_term_id || termId,
           gross_amount: amounts[i] ?? '',
+          pdc_group: null,
         };
       }),
     );
@@ -377,8 +363,8 @@ export default function PayableFormPage() {
   const selectedType = types.data?.find((t) => String(t.id) === form.payment_type_id);
   const isFuel = ledger.fuel && isFuelType(selectedType?.name);
   const fuelTotal = useMemo(() => {
-    const liters = Number(form.fuel_liters);
-    const price = Number(form.fuel_price_per_liter);
+    const liters = parseAmount(form.fuel_liters);
+    const price = parseAmount(form.fuel_price_per_liter);
     if (!isFuel || !Number.isFinite(liters) || !Number.isFinite(price) || liters <= 0 || price <= 0) return null;
     return moneyString(roundMoney(liters * price));
   }, [isFuel, form.fuel_liters, form.fuel_price_per_liter]);
@@ -498,7 +484,7 @@ export default function PayableFormPage() {
         if (!form.fuel_delivery_receipt.trim()) throw new Error('Delivery receipt number is required for fuel');
         if (invoices.length !== 1) throw new Error(`A fuel ${ledger.doc} uses one invoice line`);
       }
-      if (invoices.some((inv, i) => (isFuel && i === 0 ? !fuelTotal : !parseGross(inv.gross_amount) || parseGross(inv.gross_amount) <= 0))) {
+      if (invoices.some((inv, i) => (isFuel && i === 0 ? !fuelTotal : !(parseAmount(inv.gross_amount) > 0)))) {
         throw new Error('Each invoice needs a gross amount greater than zero');
       }
       if (invoices.some((inv) => inv.payment_term_id && !inv.invoice_date)) {
@@ -597,13 +583,7 @@ export default function PayableFormPage() {
 
       const body = {
         ...shared,
-        invoices: isEdit
-          ? buildInvoicePayload()
-          : buildInvoicePayload().map((inv, idx) =>
-              idx === 0 && !isFuel
-                ? { ...inv, gross_amount: headerAmount || inv.gross_amount }
-                : inv,
-            ),
+        invoices: buildInvoicePayload(),
         ...(linkedSharedBatch
           ? {
               shared_pdc_batch: {
@@ -793,26 +773,22 @@ export default function PayableFormPage() {
             <div className="form-section-grid">
               <label className="field">
                 <span className="field-label">Liters *</span>
-                <input
+                <AmountInput
                   required
-                  inputMode="decimal"
+                  decimals={3}
                   placeholder="0.000"
                   value={form.fuel_liters}
-                  onChange={(e) => set('fuel_liters', e.target.value)}
+                  onChange={(next) => set('fuel_liters', next)}
                 />
               </label>
               <label className="field">
                 <span className="field-label">Price per liter *</span>
-                <input
+                <AmountInput
                   required
-                  inputMode="decimal"
+                  decimals={4}
                   placeholder="0.0000"
                   value={form.fuel_price_per_liter}
-                  onChange={(e) => set('fuel_price_per_liter', e.target.value)}
-                  onBlur={(e) => {
-                    const next = formatAmountOnBlur(e.target.value);
-                    if (next !== form.fuel_price_per_liter) set('fuel_price_per_liter', next);
-                  }}
+                  onChange={(next) => set('fuel_price_per_liter', next)}
                 />
               </label>
               <label className="field">
@@ -1098,7 +1074,7 @@ export default function PayableFormPage() {
         <div className="span-all invoices-block">
           <div className="invoices-header">
             <div className="field-label">Invoices *</div>
-            {isEdit && !isFuel && (
+            {!splitSeparate && !isFuel && (
               <button
                 type="button"
                 className="btn small"
@@ -1118,24 +1094,25 @@ export default function PayableFormPage() {
             <div className="entry-sheet-grid" style={{ marginBottom: '0.75rem' }}>
               <label className="field">
                 <span className="field-label">Amount (PHP) *</span>
-                <input
-                  required
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={headerAmount}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setHeaderAmount(next);
-                    if (splitSeparate) rebuildSplitInvoices(next, splitCount, supplierTermId);
-                    else setInvoices((rows) => [{ ...rows[0]!, gross_amount: next }]);
-                  }}
-                  onBlur={(e) => {
-                    const next = formatAmountOnBlur(e.target.value);
-                    if (next !== e.target.value) setHeaderAmount(next);
-                  }}
-                />
-                {headerAmount && (
-                  <span className="muted small">Preview: {formatAmountPlain(headerAmount)}</span>
+                {splitSeparate || invoices.length === 1 ? (
+                  <AmountInput
+                    required
+                    placeholder="0.00"
+                    value={splitSeparate ? headerAmount : invoices[0]!.gross_amount}
+                    onChange={(next) => {
+                      if (splitSeparate) {
+                        setHeaderAmount(next);
+                        rebuildSplitInvoices(next, splitCount, supplierTermId);
+                      } else {
+                        setInvoice(invoices[0]!.key, { gross_amount: next });
+                      }
+                    }}
+                  />
+                ) : (
+                  <>
+                    <input readOnly value={Number(totals.gross) > 0 ? formatAmountPlain(totals.gross) : ''} />
+                    <span className="hint">Sum of the {invoices.length} invoice gross amounts below</span>
+                  </>
                 )}
               </label>
               <fieldset className="field span-all" style={{ border: 'none', padding: 0, margin: 0 }}>
@@ -1164,8 +1141,12 @@ export default function PayableFormPage() {
                     name="invoiceMode"
                     checked={splitSeparate}
                     onChange={() => {
+                      const total = Number(totals.gross) > 0 ? formatAmountPlain(totals.gross) : '';
+                      const count = invoices.length > 1 ? invoices.length : splitCount;
                       setSplitSeparate(true);
-                      rebuildSplitInvoices(headerAmount, splitCount, supplierTermId);
+                      setHeaderAmount(total);
+                      setSplitCount(count);
+                      rebuildSplitInvoices(total, count, supplierTermId);
                     }}
                   />
                   Separate payable per invoice (advanced)
@@ -1346,10 +1327,10 @@ export default function PayableFormPage() {
                       <input readOnly value={fuelTotal ?? ''} placeholder="Enter liters and price" />
                       <span className="hint">Computed from liters × price per liter</span>
                     </label>
-                  ) : !isEdit && (splitSeparate || index === 0) ? (
+                  ) : !isEdit && (splitSeparate || invoices.length === 1) ? (
                     <label className="field">
                       <span className="field-label">Gross amount (PHP)</span>
-                      <input readOnly value={formatAmountPlain(row.gross_amount) || row.gross_amount} />
+                      <input readOnly value={formatAmountPlain(row.gross_amount)} />
                       <span className="hint">
                         {splitSeparate ? 'From equal split of the amount above' : 'From amount above'}
                       </span>
@@ -1357,16 +1338,11 @@ export default function PayableFormPage() {
                   ) : (
                     <label className="field">
                       <span className="field-label">Gross amount (PHP) *</span>
-                      <input
+                      <AmountInput
                         required
-                        inputMode="decimal"
                         placeholder="0.00"
                         value={row.gross_amount}
-                        onChange={(e) => setInvoice(row.key, { gross_amount: e.target.value })}
-                        onBlur={(e) => {
-                          const next = formatAmountOnBlur(e.target.value);
-                          if (next !== row.gross_amount) setInvoice(row.key, { gross_amount: next });
-                        }}
+                        onChange={(next) => setInvoice(row.key, { gross_amount: next })}
                       />
                     </label>
                   )}
@@ -1465,7 +1441,7 @@ export default function PayableFormPage() {
                       )}
                     </div>
                   )}
-                  {isEdit && invoices.length > 1 && (
+                  {!splitSeparate && invoices.length > 1 && (
                     <button
                       type="button"
                       className="btn small danger"

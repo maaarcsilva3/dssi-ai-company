@@ -1,3 +1,5 @@
+import { parseAmount } from './format';
+
 /** Round half-up to 2 decimal places (PHP money). */
 export function roundMoney(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -36,7 +38,13 @@ export function computeTaxAmounts(
   return { vatAmount, ewtAmount, netAmount, netOfVat };
 }
 
-export function parseGross(value: string): number {
-  const n = Number(String(value).trim().replace(/,/g, ''));
-  return Number.isFinite(n) ? n : NaN;
+/** Equal split of a typed total into `parts` gross amounts; the last part takes the leftover centavos. */
+export function splitGross(total: string, parts: number): string[] {
+  const n = parseAmount(total);
+  if (!Number.isFinite(n) || n <= 0) return Array.from({ length: parts }, () => '');
+  const cents = Math.round(n * 100);
+  const base = Math.floor(cents / parts);
+  return Array.from({ length: parts }, (_, i) =>
+    ((i === parts - 1 ? cents - base * (parts - 1) : base) / 100).toFixed(2),
+  );
 }

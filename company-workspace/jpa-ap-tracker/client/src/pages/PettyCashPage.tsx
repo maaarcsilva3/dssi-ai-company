@@ -2,8 +2,8 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
 import { api, errorMessage, qs } from '../api';
-import { ErrorBox, Modal } from '../components';
-import { formatAmountOnBlur, formatMoney } from '../format';
+import { AmountInput, ErrorBox, Modal } from '../components';
+import { formatMoney } from '../format';
 import { useAuth } from '../auth';
 
 interface Allowance {
@@ -192,14 +192,9 @@ export default function PettyCashPage() {
                 <span className="field-label">
                   Amount <span className="req">*</span>
                 </span>
-                <input
-                  inputMode="decimal"
+                <AmountInput
                   value={form.amount}
-                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                  onBlur={(e) => {
-                    const next = formatAmountOnBlur(e.target.value);
-                    if (next !== form.amount) setForm({ ...form, amount: next });
-                  }}
+                  onChange={(amount) => setForm((f) => ({ ...f, amount }))}
                   required
                   placeholder="0.00"
                 />

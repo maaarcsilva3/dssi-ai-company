@@ -1,5 +1,40 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type InputHTMLAttributes, type ReactNode } from 'react';
 import type { PayableStatus } from './api';
+import { caretAfterMask, formatAmountOnBlur, maskAmount } from './format';
+
+/** Number-only amount field: shows 1,234.56 while typing or pasting; read values with `parseAmount`. */
+export function AmountInput({
+  value,
+  onChange,
+  decimals = 2,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onBlur' | 'inputMode' | 'type'> & {
+  value: string;
+  onChange: (value: string) => void;
+  decimals?: number;
+}) {
+  return (
+    <input
+      {...rest}
+      inputMode="decimal"
+      autoComplete="off"
+      value={value}
+      onChange={(e) => {
+        const input = e.target;
+        const masked = maskAmount(input.value, decimals);
+        const caret = caretAfterMask(input.value, input.selectionStart ?? input.value.length, masked);
+        // Writing the DOM value first leaves React nothing to reset, so the caret stays where we put it.
+        input.value = masked;
+        input.setSelectionRange(caret, caret);
+        onChange(masked);
+      }}
+      onBlur={() => {
+        const done = formatAmountOnBlur(value, decimals);
+        if (done !== value) onChange(done);
+      }}
+    />
+  );
+}
 
 /** Status dropdown; inactive statuses are only listed when currently selected.
  *  When `allowedIds` is set, the open list shows only those targets (current stays

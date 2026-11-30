@@ -538,5 +538,55 @@
     "createdAt": "2026-11-27T17:24:34.117Z",
     "sessionId": "ses_a4b1d7c0022ec1c56f8b39a6",
     "machine": "DESKTOP-R6GIOJ5"
+  },
+  {
+    "id": "del_mx01hnjx_aqnm4b",
+    "role": "engineer",
+    "title": "JPA AP — bulk status, collapse multi-invoice, amount mask",
+    "kind": "product-build",
+    "body": "Shipped three CEO AP changes in company-workspace/jpa-ap-tracker.\n\n1) AmountInput live PH mask (1,234.56) on AP money fields (+ AR/liquidations/petty/source via shared component). Fixed Separate payable split: Number(\"1,234\") was NaN; parseAmount strips commas; splitGross regression tested.\n2) One payment / multi-invoice: create can + Add invoice; list one row per payable; row click expands invoices; status cell \"For all N invoices\".\n3) Payables checkboxes + bulk bar; status options = intersection of allowedPayableStatusIdsForRow; BulkStatusChangeModal reuses single-row requirements; per-row PATCH (not releases bulk endpoint).\n\nVerification: 108 tests PASS; typecheck PASS; Docker jpa-ap-workspace healthy :8080 /api/health ok; Playwright UI proofs on amount/list/bulk.\n\nTech notes: jpa-ap-tracker/tech-notes-ap-bulk-collapse-amount.md\nDeploy caveat: :8080 is fresh DB (-p jpa-ap-workspace); CEO :8067 stack left untouched. Promote to real data needs backup + explicit decision.",
+    "createdAt": "2026-11-28T06:38:50.493Z",
+    "sessionId": "ses_cd065fa5398cf2015ac20437",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx01hpxr_ugazsx",
+    "role": "qa",
+    "title": "JPA AP bulk/collapse/amount — CONDITIONAL GO",
+    "kind": "qa-plan",
+    "body": "CONDITIONAL GO for :8080 review. Automated gates PASS (108 tests, typecheck, health, bundle has features, :8067 untouched). No blocking defects found.\n\nOpen before promote to :8067: staff-user bulk smoke (cancel, require_file, partial failure); pg_dump backup; never down -v.\n\nRisks: bulk not atomic; mask wider than AP UI-proven; page-scoped select (50).\n\nReport: jpa-ap-tracker/qa-ap-bulk-collapse-amount.md",
+    "createdAt": "2026-11-28T06:38:53.583Z",
+    "sessionId": "ses_cd065fa5398cf2015ac20437",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx02xbq0_pc9t9j",
+    "role": "engineer",
+    "title": "JPA AP — shared PDC batch list collapse",
+    "kind": "product-build",
+    "body": "Separate + One PDC for all: GET /payables?groupSharedPdc=true returns one row per shared_pdc_batch with shared_pdc_members. PayablesPage shows 1 parent (expand siblings); status via BulkStatusChangeModal for all members; mixed statuses block parent control. One-payment multi-invoice expand unchanged. 115 tests PASS; prove script 14/14; Docker :8080 healthy. Notes: jpa-ap-tracker/tech-notes-ap-shared-batch-list-collapse.md. Residual: Upcoming Release/AI still per-payable (NEEDS CEO).",
+    "createdAt": "2026-11-28T07:19:01.272Z",
+    "sessionId": "ses_cd065fa5398cf2015ac20437",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx02xd4s_xfxuw2",
+    "role": "qa",
+    "title": "JPA shared PDC list collapse — CONDITIONAL GO",
+    "kind": "qa-plan",
+    "body": "CONDITIONAL GO. 115 tests, typecheck, health, prove scripts PASS. Conditions before :8067: admin browser smoke (batch parent status + one-payment expand); staff batch smoke; CEO answers on Upcoming/AI cascade, N-payables count, deploy. Report: jpa-ap-tracker/qa-ap-shared-batch-list-collapse.md",
+    "createdAt": "2026-11-28T07:19:03.100Z",
+    "sessionId": "ses_cd065fa5398cf2015ac20437",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx036k4j_kpgaa6",
+    "role": "engineer",
+    "title": "JPA AP Tracker — server dist build (/dev/ap-tracker/)",
+    "kind": "tech-plan",
+    "body": "Built production dist for server deploy (Vite base /dev/ap-tracker/, NOT BASE_PATH=/). Preserved dist/.env. Package: company-workspace/jpa-ap-tracker-server-dist.tar.gz (5.8MB) containing docker-compose.yml + dist/. Assets in index.html use /dev/ap-tracker/assets/…\n\nServer steps: copy tarball (or docker-compose.yml + dist/ + server .env with DB_PASSWORD/APP_PORT) to /opt/jpa-ap-tracker; extract; docker compose up -d --force-recreate app; never down -v. Health: curl :8067/api/health. Public: https://ds-solutionsinc.com/dev/ap-tracker/\n\nSee DEPLOY.md.",
+    "createdAt": "2026-11-28T07:26:12.067Z",
+    "sessionId": "ses_cd065fa5398cf2015ac20437",
+    "machine": "Marcs-iMac-Pro.local"
   }
 ]

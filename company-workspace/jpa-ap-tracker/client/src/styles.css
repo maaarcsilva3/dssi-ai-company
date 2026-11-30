@@ -1954,6 +1954,14 @@ tr.expanded > td {
   background: #f8fafc;
 }
 
+tr.expandable {
+  cursor: pointer;
+}
+
+tr.expandable:hover > td {
+  background: #f8fafc;
+}
+
 .invoice-accordion-row > td {
   background: #f1f5f9;
   padding: 0.75rem 1rem 1rem 2rem;

@@ -5,13 +5,12 @@ import { useAuth } from '../auth';
 import { formatMoney } from '../format';
 import { ErrorBox, Modal } from '../components';
 import { useAssignees, useSourceAccounts } from '../hooks';
-import { isReserveStatus, useLedger } from '../ledger';
+import { isReserveStatus, useLedger, type LedgerUi } from '../ledger';
 import { StatusHistoryPanel } from './StatusHistoryPanel';
 import { WorkflowStepper } from './WorkflowStepper';
 import { PdcSchedulePanel } from './PdcSchedulePanel';
 import {
   invoicePdcPayload,
-  isPdcPaymentMethodName,
   pdcLinesFromApi,
   pdcScheduleProblem,
   sharedPdcsFromApi,
@@ -20,49 +19,46 @@ import {
   type PdcStatusPayload,
   type SharedPdcDrafts,
 } from '../lib/pdc';
+import { needsPdcSchedule } from '../lib/payableStatus';
 import { useLedgerStatuses } from '../hooks';
 
-/**
- * Allowed destinations mirror the server workflow:
- * - sort_order 0 = anytime (e.g. Reject) — always available
- * - same sort_order (> 0) = sibling choices
- * - previous / next distinct sort_order groups
- * - from sort_order 0: re-enter at the first positive sort_order group
- */
-function nextStepStatusIds(statuses: PayableStatus[] | undefined, fromId: number): number[] {
-  if (!statuses?.length) return [];
-  const from = statuses.find((s) => s.id === fromId);
-  if (!from) return [];
-
-  const active = statuses
-    .filter((s) => s.active)
-    .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
-
-  const anytime = active.filter((s) => s.sort_order === 0 && s.id !== fromId).map((s) => s.id);
-  const workflow = active.filter((s) => s.sort_order > 0);
-  const orders = [...new Set(workflow.map((s) => s.sort_order))];
-  const allowed = new Set<number>(anytime);
-
-  const addGroup = (order: number | undefined) => {
-    if (order == null) return;
-    for (const s of workflow) {
-      if (s.sort_order === order && s.id !== fromId) allowed.add(s.id);
-    }
+/** What moving a document into `next` asks the user for; the single and bulk status modals share it. */
+export function statusRequirements(next: PayableStatus, ledger: LedgerUi) {
+  const isPayable = ledger.kind === 'payable';
+  return {
+    needsRemarks: next.category === 'cancelled',
+    isPaid: next.category === 'paid',
+    needsSource: isReserveStatus(next.name, ledger.reserveName),
+    requireFile: Boolean(isPayable && next.require_file),
+    customFields: isPayable ? next.custom_fields ?? [] : [],
+    isAnytime: Boolean(isPayable && next.sort_order === 0),
   };
+}
 
-  if (from.sort_order === 0) {
-    addGroup(orders[0]);
-    return [...allowed];
-  }
+export interface StatusChangeFields {
+  remarks: string;
+  payment_reference: string | null;
+  paid_at: string | null;
+  check_date: string | null;
+  source_account_id: number | null | undefined;
+  assigned_to: number | null | undefined;
+  custom_field_values: Record<string, string>;
+  pdc?: PdcStatusPayload;
+}
 
-  const idx = orders.indexOf(from.sort_order);
-  addGroup(from.sort_order);
-  if (idx >= 0) {
-    addGroup(orders[idx - 1]);
-    addGroup(orders[idx + 1]);
-  }
-
-  return [...allowed];
+/** The one request every status change goes through, single row or bulk. */
+export function sendStatusChange(apiBase: string, id: number, statusId: number, fields: StatusChangeFields) {
+  return api.patch<Payable>(`${apiBase}/${id}/status`, {
+    status_id: statusId,
+    payment_reference: fields.payment_reference,
+    remarks: fields.remarks,
+    paid_at: fields.paid_at,
+    check_date: fields.check_date,
+    ...(fields.source_account_id !== undefined ? { source_account_id: fields.source_account_id } : {}),
+    ...(fields.assigned_to !== undefined ? { assigned_to: fields.assigned_to } : {}),
+    ...(Object.keys(fields.custom_field_values).length ? { custom_field_values: fields.custom_field_values } : {}),
+    ...fields.pdc,
+  });
 }
 
 export function StatusChangeModal({
@@ -75,29 +71,22 @@ export function StatusChangeModal({
 }: {
   payable: Payable;
   nextStatus: PayableStatus;
-  onConfirm: (payload: {
-    remarks: string;
-    payment_reference: string | null;
-    paid_at: string | null;
-    check_date: string | null;
-    source_account_id: number | null | undefined;
-    assigned_to: number | null | undefined;
-    custom_field_values: Record<string, string>;
-    pdc?: PdcStatusPayload;
-  }) => void;
+  onConfirm: (fields: StatusChangeFields) => void;
   onClose: () => void;
   pending?: boolean;
   submitError?: string | null;
 }) {
   const ledger = useLedger();
   const auth = useAuth();
-  const needsRemarks = nextStatus.category === 'cancelled';
-  const isPaid = nextStatus.category === 'paid';
-  const needsSource = isReserveStatus(nextStatus.name, ledger.reserveName);
   const isPayable = ledger.kind === 'payable';
-  const requireFile = Boolean(isPayable && nextStatus.require_file);
-  const customFields = isPayable ? nextStatus.custom_fields ?? [] : [];
-  const isAnytimeStatus = Boolean(isPayable && nextStatus.sort_order === 0);
+  const {
+    needsRemarks,
+    isPaid,
+    needsSource,
+    requireFile,
+    customFields,
+    isAnytime: isAnytimeStatus,
+  } = statusRequirements(nextStatus, ledger);
   const canReassign =
     !isPayable &&
     (auth.isAdmin || (payable.assigned_to != null && payable.assigned_to === auth.user?.id));
@@ -116,10 +105,7 @@ export function StatusChangeModal({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const workflowStatuses = useLedgerStatuses(ledger.statusEndpoint);
-  const needsPdc =
-    isPayable &&
-    isPdcPaymentMethodName(payable.payment_method_name) &&
-    (nextStatus.sort_order === 20 || nextStatus.sort_order === 30);
+  const needsPdc = isPayable && needsPdcSchedule(payable.payment_method_name, nextStatus);
   const detail = useQuery({
     queryKey: ['ledger', ledger.kind, 'detail', payable.id],
     queryFn: () => api.get<Payable>(`${ledger.apiBase}/${payable.id}`),
@@ -511,22 +497,4 @@ export function StatusChangeModal({
       <StatusHistoryPanel documentId={payable.id} />
     </Modal>
   );
-}
-
-/** Allowed next statuses for a payable row (siblings / adjacent / anytime) — not a permission matrix. */
-export function allowedPayableStatusIdsForRow(
-  statuses: PayableStatus[] | undefined,
-  payable: Pick<Payable, 'status_id'>,
-  staffPermittedIds?: number[] | null,
-  isAdmin?: boolean,
-): number[] {
-  let ids = nextStepStatusIds(statuses, payable.status_id);
-  if (!isAdmin && staffPermittedIds && staffPermittedIds.length > 0) {
-    ids = ids.filter((id) => staffPermittedIds.includes(id));
-  }
-  return ids;
-}
-
-export function useNextStepStatusIds(statuses: PayableStatus[] | undefined, fromId: number) {
-  return useMemo(() => nextStepStatusIds(statuses, fromId), [statuses, fromId]);
 }
