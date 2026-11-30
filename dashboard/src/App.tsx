@@ -1,8 +1,16 @@
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+} from "react";
 import {
   type AuthStatus,
   type Deliverable,
   type Employee,
+  type ObjectiveImage,
   type RoleId,
   fetchAuthStatus,
   fetchDeliverables,
@@ -11,10 +19,45 @@ import {
   updateRoleBrief,
 } from "./api";
 
+const ACCEPTED_MIME = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+const MAX_IMAGES = 5;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+type PendingImage = ObjectiveImage & { id: string; previewUrl: string };
+
+function mimeOf(file: File): ObjectiveImage["mimeType"] | null {
+  if (!ACCEPTED_MIME.has(file.type)) return null;
+  return file.type as ObjectiveImage["mimeType"];
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== "string") {
+        reject(new Error(`Failed to read ${file.name}`));
+        return;
+      }
+      const marker = ";base64,";
+      const at = result.indexOf(marker);
+      resolve(at === -1 ? result : result.slice(at + marker.length));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [objective, setObjective] = useState("");
+  const [images, setImages] = useState<PendingImage[]>([]);
   const [roster, setRoster] = useState<Employee[]>([]);
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
   const [status, setStatus] = useState<string | null>(null);
@@ -22,6 +65,8 @@ export default function App() {
   const [editing, setEditing] = useState<RoleId | null>(null);
   const [draftFn, setDraftFn] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputId = useId();
 
   async function refresh() {
     const [employees, arts] = await Promise.all([
@@ -54,19 +99,108 @@ export default function App() {
     checkAuth().catch(() => undefined);
   }, []);
 
+  async function addImageFiles(files: FileList | File[]) {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+
+    const room = MAX_IMAGES - images.length;
+    if (room <= 0) {
+      setStatus(`At most ${MAX_IMAGES} images per objective.`);
+      return;
+    }
+
+    const next: PendingImage[] = [];
+    const errors: string[] = [];
+    for (const file of list.slice(0, room)) {
+      const mime = mimeOf(file);
+      if (!mime) {
+        errors.push(`${file.name}: use JPEG, PNG, WebP, or GIF.`);
+        continue;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        errors.push(`${file.name}: max ${MAX_IMAGE_BYTES / (1024 * 1024)} MB.`);
+        continue;
+      }
+      try {
+        const data = await readFileAsBase64(file);
+        next.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          data,
+          mimeType: mime,
+          previewUrl: URL.createObjectURL(file),
+        });
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `Failed to read ${file.name}`);
+      }
+    }
+
+    if (next.length > 0) {
+      setImages((cur) => [...cur, ...next]);
+    }
+    if (errors.length > 0) {
+      setStatus(errors.join(" "));
+    } else if (list.length > room) {
+      setStatus(`Only ${room} more image(s) fit (max ${MAX_IMAGES}).`);
+    }
+  }
+
+  function removeImage(id: string) {
+    setImages((cur) => {
+      const target = cur.find((img) => img.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return cur.filter((img) => img.id !== id);
+    });
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length === 0) return;
+    e.preventDefault();
+    void addImageFiles(files);
+  }
+
+  function onDrop(e: DragEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setDragOver(false);
+    if (e.dataTransfer?.files?.length) {
+      void addImageFiles(e.dataTransfer.files);
+    }
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!objective.trim() || busy) return;
+    if (busy) return;
+    if (!objective.trim() && images.length === 0) return;
     setBusy(true);
-    setStatus("Objective sent to HQ…");
+    setStatus(
+      images.length > 0
+        ? `Objective + ${images.length} image(s) sent to HQ…`
+        : "Objective sent to HQ…",
+    );
     try {
-      const res = await postObjective(objective.trim());
-      setStatus(
+      const payload = images.map(({ data, mimeType }) => ({ data, mimeType }));
+      const res = await postObjective(objective.trim(), payload);
+      const parts = [
         res.continuationToken
-          ? `Accepted (${res.continuationToken}). Refresh deliverables in a moment.`
-          : "Accepted. Refresh deliverables in a moment.",
-      );
+          ? `Accepted (${res.continuationToken})`
+          : "Accepted",
+        res.imageCount ? `${res.imageCount} image(s)` : null,
+        "Refresh deliverables in a moment. Open playground to watch the run.",
+      ].filter(Boolean);
+      setStatus(parts.join(". "));
       setObjective("");
+      setImages((cur) => {
+        for (const img of cur) URL.revokeObjectURL(img.previewUrl);
+        return [];
+      });
       window.setTimeout(() => {
         refresh().catch(() => undefined);
       }, 4000);
@@ -154,7 +288,24 @@ export default function App() {
           finance — runs the work.
         </p>
 
-        <form className="objective-form" onSubmit={onSubmit}>
+        <form
+          className={`objective-form${dragOver ? " is-dragover" : ""}`}
+          onSubmit={onSubmit}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+            setDragOver(false);
+          }}
+          onDrop={onDrop}
+        >
           <label htmlFor="objective" className="sr-only">
             Company objective
           </label>
@@ -162,13 +313,55 @@ export default function App() {
             id="objective"
             name="objective"
             rows={4}
-            placeholder="Ship a landing page for our B2B analytics SaaS. Budget $5k. Engage engineer, marketer, and finance."
+            placeholder="Ship a landing page… Paste or drop screenshots here (JPEG/PNG/WebP/GIF)."
             value={objective}
             onChange={(e) => setObjective(e.target.value)}
+            onPaste={onPaste}
             disabled={busy}
           />
+          {images.length > 0 ? (
+            <ul className="image-previews" aria-label="Attached images">
+              {images.map((img) => (
+                <li key={img.id} className="image-preview">
+                  <img src={img.previewUrl} alt="" />
+                  <button
+                    type="button"
+                    className="image-remove"
+                    onClick={() => removeImage(img.id)}
+                    disabled={busy}
+                    aria-label="Remove image"
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="attach-hint">
+              Paste an image into the box, drop files here, or{" "}
+              <label htmlFor={fileInputId} className="attach-link">
+                choose files
+              </label>
+              .
+            </p>
+          )}
+          <input
+            id={fileInputId}
+            className="sr-only"
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            multiple
+            disabled={busy || images.length >= MAX_IMAGES}
+            onChange={(e) => {
+              if (e.target.files) void addImageFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
           <div className="cta-row">
-            <button type="submit" disabled={busy || !objective.trim()}>
+            <button
+              type="submit"
+              disabled={busy || (!objective.trim() && images.length === 0)}
+            >
               {busy ? "Sending…" : "Set objective"}
             </button>
             <button

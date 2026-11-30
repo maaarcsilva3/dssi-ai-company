@@ -129,17 +129,54 @@ export default defineChannel({
     }),
 
     POST("/objective", {
-      description: "Post a CEO objective and start a company work session",
-      bodySchema: z.object({
-        objective: z.string().min(1),
-        continuationToken: z.string().min(1).optional(),
-      }),
+      description:
+        "Post a CEO objective and start a company work session (optional vision images)",
+      bodySchema: z
+        .object({
+          objective: z.string().optional().default(""),
+          continuationToken: z.string().min(1).optional(),
+          images: z
+            .array(
+              z.object({
+                data: z.string().min(1),
+                mimeType: z.enum([
+                  "image/jpeg",
+                  "image/png",
+                  "image/webp",
+                  "image/gif",
+                ]),
+              }),
+            )
+            .max(5)
+            .optional(),
+        })
+        .refine(
+          (body) =>
+            body.objective.trim().length > 0 ||
+            (body.images !== undefined && body.images.length > 0),
+          {
+            message: "Provide an objective and/or at least one image.",
+          },
+        ),
       handler: async (_req, { send, waitUntil, body }) => {
         const token = body.continuationToken ?? `ceo:${Date.now().toString(36)}`;
+        const objective =
+          body.objective.trim() ||
+          "(See attached image(s) — infer the objective from them.)";
+        const images = (body.images ?? []).map((img) => ({
+          data: stripDataUrlBase64(img.data),
+          mimeType: img.mimeType,
+        }));
         const message = [
           "CEO objective:",
-          body.objective,
+          objective,
           "",
+          ...(images.length > 0
+            ? [
+                `The CEO attached ${images.length} image(s) for this turn — use them as primary evidence.`,
+                "",
+              ]
+            : []),
           "Follow company operating rhythm.",
           "If anything critical is missing, ask clarifying questions and STOP —",
           "do not delegate or execute until the CEO answers.",
@@ -152,6 +189,7 @@ export default defineChannel({
             const session = await send(message, {
               continuationToken: token,
               title: "CEO objective",
+              ...(images.length > 0 ? { images } : {}),
             });
             return session;
           })(),
@@ -163,6 +201,7 @@ export default defineChannel({
             ok: true,
             accepted: true,
             continuationToken: token,
+            imageCount: images.length,
             hint: "Poll GET /v1/channels/ceo/deliverables and check the playground session.",
           },
           { status: 202 },
@@ -171,3 +210,13 @@ export default defineChannel({
     }),
   ],
 });
+
+/** Accept raw base64 or a full `data:<mime>;base64,…` URL from the dashboard. */
+function stripDataUrlBase64(data: string): string {
+  const marker = ";base64,";
+  const at = data.indexOf(marker);
+  if (data.startsWith("data:") && at !== -1) {
+    return data.slice(at + marker.length);
+  }
+  return data;
+}

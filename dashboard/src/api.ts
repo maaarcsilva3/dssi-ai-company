@@ -88,17 +88,30 @@ export async function fetchDeliverables(): Promise<Deliverable[]> {
   return data.deliverables ?? [];
 }
 
-export async function postObjective(objective: string): Promise<{
+export type ObjectiveImage = {
+  data: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+};
+
+export async function postObjective(
+  objective: string,
+  images: ObjectiveImage[] = [],
+): Promise<{
   continuationToken?: string;
+  imageCount?: number;
 }> {
   const data = await readJson<{
     ok: boolean;
     continuationToken?: string;
+    imageCount?: number;
   }>(
     await fetch(`${BASE}/objective`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ objective }),
+      body: JSON.stringify({
+        objective,
+        ...(images.length > 0 ? { images } : {}),
+      }),
     }),
   );
   return data;
