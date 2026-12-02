@@ -113,6 +113,12 @@ if (!existsSync(agentSdkEntry)) {
   process.exit(1);
 }
 
+// Re-apply after npm upgrades so /playground can paste vision images.
+spawnSync(process.execPath, [path.join(projectRoot, "scripts/patch-agent-sdk-playground-images.mjs")], {
+  cwd: projectRoot,
+  stdio: "inherit",
+});
+
 ensureLogin();
 
 const child = spawn(

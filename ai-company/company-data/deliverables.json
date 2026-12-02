@@ -588,5 +588,55 @@
     "createdAt": "2026-11-28T07:26:12.067Z",
     "sessionId": "ses_cd065fa5398cf2015ac20437",
     "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx32p93o_btng6k",
+    "role": "coo",
+    "title": "Marketing website contact email set",
+    "kind": "ops-update",
+    "body": "CEO set production contact email for DSSI marketing website to info@ds-solutionsinc.com.\n\nUpdated:\n- company-workspace/marketing-website/src/lib/site.ts (site.email)\n- company-workspace/marketing-website/src/pages/contact.astro (mailto form uses site.email via define:vars)\n- tech-notes-agentic-ai.md and copy-pack-agentic-ai.md notes\n\nSurfaces: footer, privacy page, contact mailto CTAs, contact form.",
+    "createdAt": "2026-11-30T09:36:03.156Z",
+    "sessionId": "ses_70c34f1e990c7c271eda8fd7",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx39uly7_5ullqr",
+    "role": "designer",
+    "title": "Espazio visual redesign brief",
+    "kind": "design-brief",
+    "body": "Stronger redesign for Espaziō at Solaya (keep brand colors). First viewport: hall-01 full-bleed hero, wordmark as H1, headline \"Celebrate beneath Mediterranean arches.\", support with Tanauan/Batangas, dual CTA (Plan your celebration / See the estate). Delete preloader + Font Awesome. Surfaces: dark green / light cream only. Spaces restructured into Celebrate / Stay / Arrive tiers (drop thumbnail grids). Concept arch frame with hall-07. Location+Inquiry on dark with cream form card only. 3 motions: hero arrival, nav threshold, clip-path reveal. Must-have order 1–11 in brief; contrast fixes (green on gold buttons, no gold text on cream). Keep base href and API paths. Path: /Users/marcsilva/Desktop/solaya/marketing-website/espazio-solaya-prod-ui/",
+    "createdAt": "2026-11-30T12:56:10.399Z",
+    "sessionId": "ses_390083a91282ac445bfbb302",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx39uocm_vmmo9z",
+    "role": "marketer",
+    "title": "Espazio SEO + messaging pack",
+    "kind": "gtm",
+    "body": "SEO pack for Espaziō at Solaya. Primary keywords: wedding venue Tanauan, event place Batangas, brand, wedding venue Batangas, Solaya Tanauan. Interim canonical: https://ds-solutionsinc.com/dev/espazio-at-solaya/. Paste-ready title/meta/OG/Twitter, JSON-LD LocalBusiness+EventVenue+WebSite, sitemap.xml, robots disallow /dev/espazio-admin/. Copy removes unbacked claims (masterpiece/premier). Flag: solayaandco.com is noindex Squarespace; package feed may contain test prices — do not put prices in SEO copy. Path references: espazio-solaya-prod-ui.",
+    "createdAt": "2026-11-30T12:56:13.510Z",
+    "sessionId": "ses_390083a91282ac445bfbb302",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx3b1yvm_px6leb",
+    "role": "engineer",
+    "title": "Espazio redesign + SEO production build",
+    "kind": "product-build",
+    "body": "Espaziō marketing site rewritten in /Users/marcsilva/Desktop/solaya/marketing-website/espazio-solaya-prod-ui/. Hero hall-01, surfaces dark/light, Spaces Celebrate/Stay/Arrive, SEO head+JSON-LD, sitemap.xml+robots.txt in build, preloader/FA removed, inquiry success panel + mailto fallback. npm run build OK; preview npm run preview → /dev/espazio-at-solaya/. Verified 49 static + 56 browser checks. Base href and API_BASE unchanged. Residual: package feed test data, GSC, Maps claim, host-root robots, Tailwind CDN.",
+    "createdAt": "2026-11-30T13:29:53.362Z",
+    "sessionId": "ses_390083a91282ac445bfbb302",
+    "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx3b21ml_t8uz0v",
+    "role": "qa",
+    "title": "Espazio production readiness — CONDITIONAL GO",
+    "kind": "qa-plan",
+    "body": "CONDITIONAL GO for tonight. Reproduced build + 49/49 + 56/56. Extra QA 19/20 (Minor: 320×568 CTA 8px below fold). 0 Critical. Majors: inquiry send-failure lacks mailto in status; Tailwind CDN not for prod. Gates red only: uncommitted tree; post-deploy smoke PENDING. Conditions: (1) commit+push before deploy (2) deploy full dist/ (3) smoke prod within 10 min. CEO: confirm canonical on /dev path OK tonight; approve QA TEST inquiry; approve fast-follows.",
+    "createdAt": "2026-11-30T13:29:56.925Z",
+    "sessionId": "ses_390083a91282ac445bfbb302",
+    "machine": "Marcs-iMac-Pro.local"
   }
 ]

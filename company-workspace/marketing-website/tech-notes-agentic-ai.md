@@ -51,7 +51,7 @@ npm run preview  # serve dist/
 |------|------------|
 | Visitors confuse demo with production AI | Labels: “Demo only — scripted replies”; `/agent` “What this demo is not” |
 | Keyword matcher misses paraphrases | Suggested prompts + fallback message |
-| Contact email placeholder | Still `hello@dssi.example` — **NEEDS CEO** for real inbox + booking |
+| Contact email | `info@ds-solutionsinc.com` (set 2026-11-30) |
 
 ## Public-launch checklist (engineer)
 

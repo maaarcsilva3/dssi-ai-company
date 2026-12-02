@@ -298,7 +298,7 @@ Same as the rest of the site: we show a **written gap brief and fixed pilot scop
 3. **Nav:** expose `/agent` in main nav vs footer-only.  
 4. **Production agent architecture** for sales calls—not required for launch if demo disclaimers stay visible.  
 5. **Pricing** for AI layer on any public page (recommend: defer to SOW).  
-6. Confirm **hello@dssi.example** → production email before paid traffic.
+6. Contact email set to **info@ds-solutionsinc.com** (2026-11-30).
 
 ---
 

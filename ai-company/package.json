@@ -8,6 +8,8 @@
     "dev": "node ./scripts/ensure-login-and-serve.mjs",
     "serve": "node ./scripts/ensure-login-and-serve.mjs",
     "login": "agent-sdk login",
+    "postinstall": "node ./scripts/patch-agent-sdk-playground-images.mjs",
+    "patch:playground-images": "node ./scripts/patch-agent-sdk-playground-images.mjs",
     "knowledge:smoke": "node ./scripts/knowledge/kb.mjs smoke",
     "knowledge:ingest": "node ./scripts/knowledge/kb.mjs ingest-journal"
   },
