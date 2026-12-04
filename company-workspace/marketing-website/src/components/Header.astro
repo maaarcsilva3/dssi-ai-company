@@ -17,11 +17,19 @@ const links = [
   data-solid="false"
 >
   <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 md:px-8">
-    <a
-      href="/"
-      class="header-brand font-display text-sm font-semibold tracking-[0.14em] text-white transition md:text-base"
-    >
-      {site.name}
+    <a href="/" class="header-brand block transition">
+      <span
+        class="logo-chip inline-flex rounded-sm bg-white/95 px-2.5 py-1.5 shadow-sm ring-1 ring-black/5 backdrop-blur-sm"
+      >
+        <img
+          src="/images/logo.png"
+          alt={site.name}
+          width="160"
+          height="55"
+          class="h-7 w-auto md:h-8"
+          decoding="async"
+        />
+      </span>
     </a>
 
     <nav class="hidden items-center gap-7 md:flex" aria-label="Primary">
@@ -83,9 +91,15 @@ const links = [
     border-bottom: 1px solid var(--color-border);
   }
 
-  #site-header[data-solid='true'] .header-brand,
   #site-header[data-solid='true'] .header-link {
     color: var(--color-ink);
+  }
+
+  #site-header[data-solid='true'] .logo-chip {
+    background: color-mix(in srgb, var(--color-surface-elevated) 96%, white);
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 0.06),
+      inset 0 0 0 1px var(--color-border);
   }
 
   #site-header[data-solid='true'] .header-link[data-active='true'] {

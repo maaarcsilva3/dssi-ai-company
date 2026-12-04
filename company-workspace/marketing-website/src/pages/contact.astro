@@ -34,7 +34,7 @@ import { site } from '../lib/site';
             href={`mailto:${site.email}?subject=${encodeURIComponent('Fit call request - DSSI')}`}
             class="btn-primary mt-6"
           >
-            {site.primaryCta}
+            Email to request a fit call
           </a>
           <p class="mt-4 text-sm text-ink-muted">
             Or write directly to
@@ -106,8 +106,10 @@ import { site } from '../lib/site';
             <label for="company_website">Leave blank</label>
             <input id="company_website" name="company_website" tabindex="-1" autocomplete="off" />
           </div>
-          <button type="submit" class="btn-primary w-full sm:w-auto">Send message</button>
-          <p id="form-status" class="text-sm text-ink-muted" role="status"></p>
+          <button type="submit" id="contact-submit" class="btn-primary w-full sm:w-auto">
+            Send message
+          </button>
+          <p id="form-status" class="text-sm text-ink-muted" role="status" aria-live="polite"></p>
         </form>
       </div>
     </div>
@@ -116,26 +118,81 @@ import { site } from '../lib/site';
   <Footer />
 </BaseLayout>
 
-<script define:vars={{ emailTo: site.email }}>
+<script>
   const form = document.getElementById('contact-form') as HTMLFormElement | null;
   const status = document.getElementById('form-status');
+  const submitBtn = document.getElementById('contact-submit') as HTMLButtonElement | null;
 
-  form?.addEventListener('submit', (event) => {
+  form?.addEventListener('submit', async (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    if (data.get('company_website')) return;
+    const honeypot = String(data.get('company_website') || '').trim();
 
-    const name = String(data.get('name') || '');
-    const email = String(data.get('email') || '');
-    const company = String(data.get('company') || '');
-    const pain = String(data.get('pain') || '');
+    const payload = {
+      name: String(data.get('name') || '').trim(),
+      email: String(data.get('email') || '').trim(),
+      company: String(data.get('company') || '').trim(),
+      pain: String(data.get('pain') || '').trim(),
+      company_website: honeypot,
+    };
 
-    const subject = encodeURIComponent(`DSSI inquiry - ${company || name}`);
-    const body = encodeURIComponent(
-      `Name: ${name}\nEmail: ${email}\nCompany: ${company}\n\nBiggest ops blind spot:\n${pain}`,
-    );
+    if (honeypot) {
+      if (status) {
+        status.textContent = 'Thanks — we received your message and will reply soon.';
+        status.className = 'text-sm text-ink';
+      }
+      form.reset();
+      return;
+    }
 
-    if (status) status.textContent = 'Opening your email client…';
-    window.location.href = `mailto:${emailTo}?subject=${subject}&body=${body}`;
+    if (submitBtn) submitBtn.disabled = true;
+    if (status) {
+      status.textContent = 'Sending…';
+      status.className = 'text-sm text-ink-muted';
+    }
+
+    try {
+      const res = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.status === 429) {
+        const retry = res.headers.get('Retry-After');
+        const wait = retry ? ` Try again in about ${retry} seconds.` : '';
+        if (status) {
+          status.textContent = `Too many messages from your network.${wait} You can also email us directly.`;
+          status.className = 'text-sm text-red-700';
+        }
+        return;
+      }
+
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+
+      if (res.ok && body?.ok) {
+        if (status) {
+          status.textContent = 'Thanks — we received your message and will reply within one business day.';
+          status.className = 'text-sm text-ink';
+        }
+        form.reset();
+        return;
+      }
+
+      if (status) {
+        status.textContent =
+          body?.error ||
+          'Something went wrong. Please email info@ds-solutionsinc.com and we will help.';
+        status.className = 'text-sm text-red-700';
+      }
+    } catch {
+      if (status) {
+        status.textContent =
+          'Network error. Please email info@ds-solutionsinc.com and we will help.';
+        status.className = 'text-sm text-red-700';
+      }
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
   });
 </script>

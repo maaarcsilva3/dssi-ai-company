@@ -10,6 +10,11 @@ const {
   headline = 'Name the one process breaking as you grow.',
   body = 'Book a 30-minute fit call or request the Operational Gap Audit. Fixed scope. No platform pitch.',
 } = Astro.props;
+
+const path = Astro.url.pathname.replace(/\/$/, '') || '/';
+const onAuditPage = path === '/audit';
+const auditHref = onAuditPage ? '/contact#audit-request' : site.primaryCtaHref;
+const auditLabel = onAuditPage ? 'Request an audit' : site.primaryCta;
 ---
 
 <section class="bg-hero-deep">
@@ -22,8 +27,9 @@ const {
       </h2>
       <p class="mt-3 text-base leading-relaxed text-white/70">{body}</p>
     </div>
-    <div class="flex flex-col gap-3 sm:flex-row">
-      <a href={site.primaryCtaHref} class="btn-primary">{site.primaryCta}</a>
+    <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+      <a href={site.fitCallHref} class="btn-primary">{site.fitCallCta}</a>
+      <a href={auditHref} class="btn-ghost-hero">{auditLabel}</a>
       <a href={site.secondaryCtaHref} class="btn-ghost-hero">{site.secondaryCta}</a>
     </div>
   </div>

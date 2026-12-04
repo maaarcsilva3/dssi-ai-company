@@ -638,5 +638,35 @@
     "createdAt": "2026-11-30T13:29:56.925Z",
     "sessionId": "ses_390083a91282ac445bfbb302",
     "machine": "Marcs-iMac-Pro.local"
+  },
+  {
+    "id": "del_mx8be48r_92ldlp",
+    "role": "engineer",
+    "title": "DSSI marketing website — production build (SMTP form, rate limit, logo, Docker)",
+    "kind": "product-build",
+    "body": "Project: company-workspace/marketing-website (Astro 7 static + Node server.mjs, node:http + nodemailer only; poteto-mode, Laziness/Boundary Discipline principles).\n\nShipped: (1) Email: all references info@ds-solutionsinc.com; inquiry form POSTs JSON to /api/contact instead of mailto (direct mailto links kept). (2) SMTP: env-driven SMTP_HOST/PORT/SECURE/USER/PASS/FROM, CONTACT_TO defaults to info@ds-solutionsinc.com, replyTo=submitter; unconfigured SMTP returns honest 503, no fake success. (3) Rate limit: in-memory sliding window 5/IP/hour, 429 + Retry-After; honeypot company_website returns silent 200 with no mail; validation, 16KB body cap, 400/413/415 handled at the boundary; client IP from socket unless TRUST_PROXY=true (CF-Connecting-IP/X-Forwarded-For). (4) Logo: CEO file (transparent 2686x920) optimized to public/images/logo.png (23KB) in header/footer on a light chip for dark surfaces; favicon.png, apple-touch-icon.png, og-image.jpg generated; canonical/OG/Twitter meta, site=https://ds-solutionsinc.com, robots.txt, sitemap.xml. (5) Marketer fix round: 'Email to request a fit call' label, Audit CTA 'Request an audit' -> /contact#audit-request, CtaBand 'Book a fit call' -> /contact#book, Privacy states delivery to info@ + rate limiting/spam controls (Last updated Dec 2026), audit-fee credit softened to 'when stated in your SOW'. (6) QA Major fixed: oversized POST no longer destroys socket, returns 413 JSON and server stays alive.\n\nDeploy handoff: dist/ (41 files, built), Dockerfile (multi-stage, non-root), docker-compose.yml (one service, ${WEB_PORT:-8080}:8080, optional .env via required:false, healthcheck /healthz), .env.example (TRUST_PROXY=false default), README VPS+Cloudflare steps. dist/ alone cannot send mail; the Node service must run.\n\nEvidence: npm run build exit 0 (7 pages); COO live-server proof with fake SMTP sink: valid POST 200 with envelope RCPT TO:<info@ds-solutionsinc.com>, oversized POST 413, 6th POST from one IP 429 Retry-After 3600; docker compose config passes with no .env. UNVERIFIED: docker image build on this workstation (Docker Desktop engine returned 500/not ready) — run docker compose build on the VPS. UNKNOWN: production SMTP credentials (CEO .env), legal entity name for Privacy/footer.",
+    "createdAt": "2026-12-04T01:38:11.067Z",
+    "sessionId": "ses_1018a69ea2fde963659f23e5",
+    "machine": "DESKTOP-1J3PTJN"
+  },
+  {
+    "id": "del_mx8be6ir_9evkl8",
+    "role": "marketer",
+    "title": "DSSI website public-viewer review — final GO",
+    "kind": "gtm",
+    "body": "Audience: owners/COOs/ops leads at mid-market orgs where volume outgrew spreadsheets. Pain: untrusted operational numbers, duplicate entry, bad handoffs. Promise: fixed-scope Operational Gap Audit -> custom software on that gap -> warehouse/AI only when data is trustworthy. Positioning verdict: coherent, differentiated (gap-first vs ERP rip-and-replace, AI gated vs AI-first shops); 'early, no fake logos' honesty is a trust asset for this buyer.\n\nInitial verdict CONDITIONAL GO with must-fixes (mailto form mismatch, fit-call button labelled 'Start an audit', Audit page CTA self-loop, CtaBand had no fit-call path, stale Privacy wording). After Engineer fix round, Marketer re-checked src+dist item by item: all 7 items confirmed, no remaining marketing must-fixes.\n\nFinal verdict: GO. Sign-off: 'Marketing signs off: the DSSI site is ready for prospective clients—positioning, CTAs, privacy, and contact flow match what we promise; flip traffic after one live SMTP test on the VPS.' Post-launch (non-blocking): CEO live SMTP smoke test, TRUST_PROXY=true behind Cloudflare, legal entity line on Privacy/footer (UNKNOWN).",
+    "createdAt": "2026-12-04T01:38:14.019Z",
+    "sessionId": "ses_1018a69ea2fde963659f23e5",
+    "machine": "DESKTOP-1J3PTJN"
+  },
+  {
+    "id": "del_mx8be9r7_7mrfss",
+    "role": "qa",
+    "title": "DSSI production readiness — GO (after 413 fix)",
+    "kind": "qa-plan",
+    "body": "Independent QA against fresh build + live server.mjs (not Engineer self-report). PASS: all 7 routes 200 with new logo; favicon/OG/robots/sitemap 200; no stale emails (hello@/dssi.example/Formspree) in dist; 400 invalid/missing fields, 415 wrong content-type, honeypot 200, per-IP isolation, security headers on page+API, 404 unknown path, docker compose config without .env; Marketer's 5 fix items verified in built HTML. Rate limit: posts 1-5 from one simulated IP not 429, 6th = 429 + Retry-After 3600.\n\nOne Major found and closed: oversized (>16KB) POST destroyed the socket ('socket hang up') instead of returning 413. Root cause was req.destroy() in readBody(); Engineer fixed (discard-and-drain, then 413). QA re-test: oversized 413 JSON, immediate valid POST normal, GET / 200. Major closed.\n\nSMTP success path proved by COO with a local fake SMTP sink (200, envelope RCPT TO:<info@ds-solutionsinc.com>); real-credential delivery remains a CEO deploy smoke test on the VPS. Docker image build UNVERIFIED locally (Docker Desktop engine unavailable/500) — compose config validated; build on target VPS. Final verdict: GO with the deploy smoke test as a condition.",
+    "createdAt": "2026-12-04T01:38:18.211Z",
+    "sessionId": "ses_1018a69ea2fde963659f23e5",
+    "machine": "DESKTOP-1J3PTJN"
   }
 ]
